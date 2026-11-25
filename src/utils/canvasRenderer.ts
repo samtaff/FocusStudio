@@ -32,6 +32,35 @@ export const DEFAULT_WORKSPACE_WIDTH = 260; // Default workspace width in px (26
 export const MIN_WORKSPACE_WIDTH = 240;
 export const MAX_WORKSPACE_WIDTH = 500; // Cap at 500px max per requirement
 
+// Cache for custom HTMLImageElements keyed by dataUrl so Undo/Redo snapshots remain synchronous
+const cachedImageElements = new Map<string, HTMLImageElement>();
+
+function resolveCachedImageElement(dataUrl?: string, maybeElement?: unknown): HTMLImageElement | null {
+  if (
+    maybeElement &&
+    typeof HTMLImageElement !== 'undefined' &&
+    maybeElement instanceof HTMLImageElement &&
+    maybeElement.complete &&
+    maybeElement.naturalWidth > 0
+  ) {
+    if (dataUrl) cachedImageElements.set(dataUrl, maybeElement);
+    return maybeElement;
+  }
+  if (!dataUrl) return null;
+  const cached = cachedImageElements.get(dataUrl);
+  if (cached) {
+    return cached.complete && cached.naturalWidth > 0 ? cached : null;
+  }
+  if (typeof Image !== 'undefined') {
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.src = dataUrl;
+    cachedImageElements.set(dataUrl, img);
+    return img.complete && img.naturalWidth > 0 ? img : null;
+  }
+  return null;
+}
+
 export interface RenderOptions {
   interactive?: boolean;
   selectedFocusId?: string | null;
@@ -758,7 +787,7 @@ function drawSingleFocusContentAndBorder(
   focus: FocusZone,
   bounds: { bgX: number; bgY: number; bgWidth: number; bgHeight: number; scale: number }
 ) {
-  const { bgX, bgY, scale } = bounds;
+  const { bgX, bgY, bgWidth, bgHeight, scale } = bounds;
   const zoom = Math.max(1.0, focus.zoom || 1.0);
   const radius = Math.max(0, focus.borderRadius ?? 10);
 
@@ -770,39 +799,89 @@ function drawSingleFocusContentAndBorder(
   const compCenterX = focus.x + focus.width / 2;
   const compCenterY = focus.y + focus.height / 2;
 
-  // sourceOffsetX & sourceOffsetY: décalage du screenshot dans la zone focus sans altérer la capture d'origine
-  const origCenterX = (compCenterX - bgX) / scale - (focus.sourceOffsetX || 0) / (scale * zoom);
-  const origCenterY = (compCenterY - bgY) / scale - (focus.sourceOffsetY || 0) / (scale * zoom);
+  // Use custom alternate screenshot for this focus zone if attached, preserving exact zoom characteristics
+  const customEl = focus.customImage
+    ? resolveCachedImageElement(focus.customImage.dataUrl, focus.customImage.element)
+    : null;
+  const sourceEl = customEl || image.element;
+  const origImgW = customEl
+    ? (focus.customImage?.originalWidth || customEl.naturalWidth || customEl.width)
+    : (image.originalWidth || image.element.naturalWidth || image.element.width);
+  const origImgH = customEl
+    ? (focus.customImage?.originalHeight || customEl.naturalHeight || customEl.height)
+    : (image.originalHeight || image.element.naturalHeight || image.element.height);
 
-  const origCropW = (destW / zoom) / scale;
-  const origCropH = (destH / zoom) / scale;
+  const refBgWidth = bgWidth > 0 ? bgWidth : 180;
+  const sourceScale = customEl && origImgW > 0 ? (refBgWidth / origImgW) : scale;
+  const customDisplayH = origImgH * sourceScale;
+  const sourceBgX = bgX;
+  const sourceBgY = customEl && customDisplayH < bgHeight * 0.75
+    ? bgY + (bgHeight - customDisplayH) / 2
+    : bgY;
+
+  // sourceOffsetX & sourceOffsetY: décalage du screenshot dans la zone focus sans altérer la capture d'origine
+  const origCenterX = (compCenterX - sourceBgX) / sourceScale - (focus.sourceOffsetX || 0) / (sourceScale * zoom);
+  const origCenterY = (compCenterY - sourceBgY) / sourceScale - (focus.sourceOffsetY || 0) / (sourceScale * zoom);
+
+  const origCropW = (destW / zoom) / sourceScale;
+  const origCropH = (destH / zoom) / sourceScale;
 
   const origSrcX = origCenterX - origCropW / 2;
   const origSrcY = origCenterY - origCropH / 2;
 
+  const bgColor = focus.backgroundColor || '#ffffff';
+  const isTransparentBg = bgColor === 'transparent';
+
   // A. Drop Shadow under the focus card (Photoshop: opacité 30%, angle 90°, distance 2px, taille 2px, #25465F)
   if (focus.hasShadow !== false) {
-    ctx.save();
     const shadowColorHex = focus.shadowColor || BASE_COLOR;
     const shadowOpacity = focus.shadowOpacity ?? 0.30;
-    ctx.shadowColor = hexToRgba(shadowColorHex, shadowOpacity);
-
-    // Angle 90°: light from top to bottom (dx = 0, dy = distance)
     const angle = focus.shadowAngle ?? 90;
     const distance = focus.shadowDistance ?? (focus.shadowOffsetY ?? 2);
     const size = focus.shadowSize ?? (focus.shadowBlur ?? 2);
-
-    // Convert angle to rad (90° means straight down)
     const rad = (angle * Math.PI) / 180;
-    ctx.shadowOffsetX = focus.shadowOffsetX ?? Math.round(distance * Math.cos(rad - Math.PI / 2) * 0); // 0 at 90°
-    ctx.shadowOffsetY = focus.shadowOffsetY ?? (angle === 90 ? distance : Math.round(distance * Math.sin(rad)));
-    ctx.shadowBlur = size;
+    const offX = focus.shadowOffsetX ?? Math.round(distance * Math.cos(rad - Math.PI / 2) * 0);
+    const offY = focus.shadowOffsetY ?? (angle === 90 ? distance : Math.round(distance * Math.sin(rad)));
 
-    ctx.fillStyle = '#ffffff';
-    ctx.beginPath();
-    ctx.roundRect(destX, destY, destW, destH, radius);
-    ctx.fill();
-    ctx.restore();
+    if (isTransparentBg) {
+      // Isolated offscreen shadow so transparent focus background never shows a white fill
+      const pad = Math.ceil(size * 2 + Math.max(Math.abs(offX), Math.abs(offY)) + 12);
+      const sCanvas = document.createElement('canvas');
+      sCanvas.width = Math.max(1, destW + pad * 2);
+      sCanvas.height = Math.max(1, destH + pad * 2);
+      const sCtx = sCanvas.getContext('2d');
+      if (sCtx) {
+        sCtx.shadowColor = hexToRgba(shadowColorHex, shadowOpacity);
+        sCtx.shadowOffsetX = offX;
+        sCtx.shadowOffsetY = offY;
+        sCtx.shadowBlur = size;
+        sCtx.fillStyle = '#000000';
+        sCtx.beginPath();
+        sCtx.roundRect(pad, pad, destW, destH, radius);
+        sCtx.fill();
+
+        sCtx.save();
+        sCtx.globalCompositeOperation = 'destination-out';
+        sCtx.beginPath();
+        sCtx.roundRect(pad, pad, destW, destH, radius);
+        sCtx.fill();
+        sCtx.restore();
+
+        ctx.drawImage(sCanvas, destX - pad, destY - pad);
+      }
+    } else {
+      ctx.save();
+      ctx.shadowColor = hexToRgba(shadowColorHex, shadowOpacity);
+      ctx.shadowOffsetX = offX;
+      ctx.shadowOffsetY = offY;
+      ctx.shadowBlur = size;
+
+      ctx.fillStyle = bgColor;
+      ctx.beginPath();
+      ctx.roundRect(destX, destY, destW, destH, radius);
+      ctx.fill();
+      ctx.restore();
+    }
   }
 
   // B. Draw clipped and magnified content with rounded corners
@@ -811,18 +890,17 @@ function drawSingleFocusContentAndBorder(
   ctx.roundRect(destX, destY, destW, destH, radius);
   ctx.clip();
 
-  ctx.fillStyle = '#ffffff';
-  ctx.fillRect(destX, destY, destW, destH);
+  if (!isTransparentBg) {
+    ctx.fillStyle = bgColor;
+    ctx.fillRect(destX, destY, destW, destH);
+  }
 
   ctx.imageSmoothingEnabled = true;
   ctx.imageSmoothingQuality = 'high';
 
-  const origImgW = image.originalWidth || image.element.naturalWidth || image.element.width;
-  const origImgH = image.originalHeight || image.element.naturalHeight || image.element.height;
-
   drawImageSafeClipped(
     ctx,
-    image.element,
+    sourceEl,
     origSrcX,
     origSrcY,
     origCropW,
@@ -1219,7 +1297,7 @@ function drawSingleMaskShape(
         ctx.fillStyle = color;
         ctx.fillRect(curX, curY, mask.width, mask.height);
 
-        const imgEl = mask.clipImage.element;
+        const imgEl = resolveCachedImageElement(mask.clipImage.dataUrl, mask.clipImage.element);
         if (imgEl && imgEl.complete && imgEl.naturalWidth > 0) {
           const scale = mask.clipImage.scale ?? 1;
           const offX = mask.clipImage.offsetX ?? 0;

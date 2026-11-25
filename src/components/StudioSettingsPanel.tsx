@@ -51,6 +51,7 @@ import {
 } from '../types';
 import { BASE_COLOR, calculateCompositionBounds } from '../utils/canvasRenderer';
 import { SAMPLE_PRESETS } from '../utils/sampleImages';
+import { processImportedImageFile } from '../utils/imageProcessor';
 import { NumericInput } from './NumericInput';
 import { ToolType } from './VerticalToolPalette';
 
@@ -352,6 +353,7 @@ export const StudioSettingsPanel: React.FC<StudioSettingsPanelProps> = ({
   };
 
   const fileInputRef = React.useRef<HTMLInputElement>(null);
+  const focusImageInputRef = React.useRef<HTMLInputElement>(null);
   const clipImageInputRef = React.useRef<HTMLInputElement>(null);
   const [isMaskGapsLinked, setIsMaskGapsLinked] = useState<boolean>(false);
 
@@ -1637,6 +1639,83 @@ export const StudioSettingsPanel: React.FC<StudioSettingsPanelProps> = ({
                     </div>
                   </div>
 
+                  {/* Fond d'origine de la zone focus (blanc par défaut) */}
+                  <div className="flex flex-col gap-1.5 pt-2 border-t border-[#eeeeee]">
+                    <div className="flex items-center justify-between text-[11px]">
+                      <span className="text-[#666666] font-medium">Fond de la zone focus</span>
+                      <div className="flex items-center gap-2">
+                        <span className="font-mono text-[10px] text-[#666666] uppercase">
+                          {selectedFocus.backgroundColor === 'transparent'
+                            ? 'Transparent'
+                            : (selectedFocus.backgroundColor || '#FFFFFF')}
+                        </span>
+                        {selectedFocus.backgroundColor && selectedFocus.backgroundColor !== '#ffffff' && (
+                          <button
+                            type="button"
+                            onClick={() => onUpdateFocus({ backgroundColor: '#ffffff' })}
+                            className="text-[10px] text-[#0088cc] hover:underline font-medium cursor-pointer"
+                            title="Réinitialiser au fond blanc par défaut"
+                          >
+                            Blanc
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <input
+                        type="color"
+                        value={
+                          selectedFocus.backgroundColor && selectedFocus.backgroundColor !== 'transparent'
+                            ? selectedFocus.backgroundColor
+                            : '#ffffff'
+                        }
+                        onChange={(e) => onUpdateFocus({ backgroundColor: e.target.value })}
+                        className="w-7 h-7 rounded-full border border-[#979797]/40 cursor-pointer p-0.5 bg-white shadow-2xs shrink-0"
+                        title="Choisir une couleur de fond personnalisée"
+                      />
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        {[
+                          { value: '#ffffff', label: 'Blanc (#FFFFFF)' },
+                          { value: '#f3f4f6', label: 'Gris clair (#F3F4F6)' },
+                          { value: '#1e293b', label: 'Sombre (#1E293B)' },
+                          { value: '#000000', label: 'Noir (#000000)' },
+                          { value: BASE_COLOR, label: `Bleu Focus (${BASE_COLOR})` },
+                        ].map((preset) => {
+                          const currentBg = (selectedFocus.backgroundColor || '#ffffff').toLowerCase();
+                          const isSelected = currentBg === preset.value.toLowerCase();
+                          return (
+                            <button
+                              key={preset.value}
+                              type="button"
+                              onClick={() => onUpdateFocus({ backgroundColor: preset.value })}
+                              title={preset.label}
+                              className={`w-5 h-5 rounded-full border transition-all cursor-pointer ${
+                                isSelected
+                                  ? 'ring-2 ring-[#0088cc] ring-offset-1 scale-110 border-white'
+                                  : 'border-[#979797]/40 hover:scale-105'
+                              }`}
+                              style={{ backgroundColor: preset.value }}
+                            />
+                          );
+                        })}
+                        <button
+                          type="button"
+                          onClick={() => onUpdateFocus({ backgroundColor: 'transparent' })}
+                          title="Fond transparent"
+                          className={`px-2 py-0.5 rounded-full text-[10px] font-semibold transition-all cursor-pointer border ${
+                            selectedFocus.backgroundColor === 'transparent'
+                              ? 'bg-[#0088cc] text-white border-[#0088cc] shadow-2xs'
+                              : isDarkMode
+                                ? 'bg-[#333333] border-[#4d4d4d] text-[#e0e0e0] hover:bg-[#404040]'
+                                : 'bg-[#eeeeee]/80 border-transparent text-[#666666] hover:bg-[#eeeeee] hover:text-[#000000]'
+                          }`}
+                        >
+                          Transparent
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+
                   {/* Grossissement Zoom (exprimé en pixels, homotétique) */}
                   {(() => {
                     const bounds = calculateCompositionBounds(image, focuses, globalStyles.workspaceWidth);
@@ -1733,6 +1812,143 @@ export const StudioSettingsPanel: React.FC<StudioSettingsPanelProps> = ({
                       </div>
                     );
                   })()}
+
+                  {/* Source de capture personnalisée (autre screenshot dans la zone focus, même zoom conservé) */}
+                  <div className="flex flex-col gap-2 pt-2.5 border-t border-[#eeeeee]">
+                    <div className="flex items-center justify-between">
+                      <div className="flex items-center gap-1.5">
+                        <ImageIcon className="w-3.5 h-3.5 text-[#0088cc]" />
+                        <span className="text-[#333333] font-semibold text-[11px]">
+                          Screenshot de la zone focus
+                        </span>
+                      </div>
+                      {selectedFocus.customImage && (
+                        <button
+                          type="button"
+                          onClick={() => onUpdateFocus({ customImage: undefined, sourceOffsetX: 0, sourceOffsetY: 0 })}
+                          className="text-[10px] text-rose-500 hover:underline font-medium cursor-pointer"
+                          title="Revenir au screenshot principal d'origine"
+                        >
+                          Réinitialiser
+                        </button>
+                      )}
+                    </div>
+
+                    <input
+                      ref={focusImageInputRef}
+                      type="file"
+                      accept="image/*,.heic,.heif"
+                      className="hidden"
+                      onChange={async (e) => {
+                        const file = e.target.files?.[0];
+                        e.target.value = '';
+                        if (!file) return;
+                        try {
+                          const { dataUrl, name } = await processImportedImageFile(file);
+                          const img = new Image();
+                          img.crossOrigin = 'anonymous';
+                          img.onload = () => {
+                            const origW = img.naturalWidth || img.width;
+                            const origH = img.naturalHeight || img.height;
+                            const bounds = calculateCompositionBounds(image, focuses, globalStyles.workspaceWidth);
+                            const refBgW = bounds.bgWidth > 0 ? bounds.bgWidth : 180;
+                            const refBgH = bounds.bgHeight > 0 ? bounds.bgHeight : 390;
+                            const customScale = origW > 0 ? refBgW / origW : 1;
+                            const customDisplayH = origH * customScale;
+                            const zoomFactor = Math.max(1.0, selectedFocus.zoom || 1.0);
+                            const compCenterY = selectedFocus.y + selectedFocus.height / 2;
+                            let nextOffsetY = 0;
+
+                            if (customDisplayH < refBgH * 0.75) {
+                              const centeredTop = bounds.bgY + (refBgH - customDisplayH) / 2;
+                              const imgCenterY = centeredTop + customDisplayH / 2;
+                              if (Math.abs(compCenterY - imgCenterY) > customDisplayH / 2) {
+                                nextOffsetY = Math.round((compCenterY - imgCenterY) * zoomFactor);
+                              }
+                            }
+
+                            onUpdateFocus({
+                              customImage: {
+                                dataUrl,
+                                name,
+                                element: img,
+                                originalWidth: origW,
+                                originalHeight: origH,
+                              },
+                              sourceOffsetX: 0,
+                              sourceOffsetY: nextOffsetY,
+                            });
+                          };
+                          img.src = dataUrl;
+                        } catch (err) {
+                          console.error('Erreur import screenshot zone focus:', err);
+                        }
+                      }}
+                    />
+
+                    {selectedFocus.customImage ? (
+                      <div className={`flex flex-col gap-2 p-2.5 rounded-2xl border ${
+                        isDarkMode ? 'bg-[#282828] border-[#383838]' : 'bg-white/75 border-[#eeeeee]'
+                      }`}>
+                        <div className="flex items-center gap-2.5">
+                          <img
+                            src={selectedFocus.customImage.dataUrl}
+                            alt="Screenshot personnalisé de la zone"
+                            className={`w-10 h-10 object-cover rounded-xl border shrink-0 ${
+                              isDarkMode ? 'border-[#444444]' : 'border-[#eeeeee]'
+                            }`}
+                          />
+                          <div className="flex-1 min-w-0">
+                            <span className={`text-[10px] font-semibold block truncate ${
+                              isDarkMode ? 'text-white' : 'text-[#000000]'
+                            }`}>
+                              {selectedFocus.customImage.name}
+                            </span>
+                            <span className="text-[9px] text-[#0088cc] block">
+                              Zoom ({Math.round((selectedFocus.zoom || 1) * 100)}%) & cadrage conservés
+                            </span>
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => focusImageInputRef.current?.click()}
+                            className={`flex-1 py-1.5 px-2.5 rounded-full text-[10px] font-medium transition-all cursor-pointer border ${
+                              isDarkMode
+                                ? 'bg-[#333333] hover:bg-[#404040] text-white border-[#444444]'
+                                : 'bg-[#eeeeee]/80 hover:bg-[#eeeeee] text-[#000000] border-transparent'
+                            }`}
+                          >
+                            Remplacer
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => onUpdateFocus({ customImage: undefined, sourceOffsetX: 0, sourceOffsetY: 0 })}
+                            className={`py-1.5 px-2.5 rounded-full text-[10px] font-medium transition-all cursor-pointer border ${
+                              isDarkMode
+                                ? 'bg-[#333333] hover:bg-rose-500/20 text-rose-300 border-[#444444]'
+                                : 'bg-rose-50 hover:bg-rose-100 text-rose-600 border-rose-200'
+                            }`}
+                          >
+                            Capture initiale
+                          </button>
+                        </div>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => focusImageInputRef.current?.click()}
+                        className={`w-full flex items-center justify-center gap-1.5 py-2 px-3 rounded-xl border text-[10px] font-semibold transition-all cursor-pointer ${
+                          isDarkMode
+                            ? 'bg-[#2a2a2a] hover:bg-[#333333] text-sky-400 border-[#3f3f3f]'
+                            : 'bg-white hover:bg-sky-50 text-[#25465F] border-sky-200'
+                        }`}
+                      >
+                        <UploadCloud className="w-3.5 h-3.5 text-[#0088cc]" />
+                        <span>Importer un autre screenshot pour cette zone</span>
+                      </button>
+                    )}
+                  </div>
 
                   {/* Cadrage interne du screenshot (sans altérer l'image d'origine) */}
                   <div className="flex flex-col gap-2.5 pt-2.5 border-t border-[#eeeeee]">

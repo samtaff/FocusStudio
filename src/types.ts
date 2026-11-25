@@ -25,6 +25,7 @@ export interface FocusZone {
   borderWidth: number; // in points/pixels (default: 2)
   borderColor: string; // default: #25465F
   borderRadius: number; // rounded corners in pixels (default: 12)
+  backgroundColor?: string; // background fill behind the focused screenshot (default: '#ffffff', or 'transparent')
   
   // Step Number Badge (Ex: "3" - odd left, even right)
   stepNumber: number; // 1, 2, 3...
@@ -45,6 +46,15 @@ export interface FocusZone {
   
   // Optional leader / callout line if displaced from original position
   showLeaderLine?: boolean;
+
+  // Optional alternate screenshot specifically for this focus zone (preserving zoom & framing characteristics)
+  customImage?: {
+    dataUrl: string;
+    name: string;
+    element?: HTMLImageElement;
+    originalWidth?: number;
+    originalHeight?: number;
+  };
 }
 
 export interface SmartGuide {
