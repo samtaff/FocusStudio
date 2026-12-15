@@ -4125,15 +4125,16 @@ export const StudioSettingsPanel: React.FC<StudioSettingsPanelProps> = ({
                     </div>
                   </div>
 
-                  {/* Zoom de la cible loupe (Saisie numérique directe + curseur de grossissement 1.0x à 5.0x) */}
+                  {/* Zoom de la cible loupe (Saisie numérique directe + curseur de grossissement 1.0x à 20.0x) */}
                   <div className={`p-2.5 rounded-2xl border flex flex-col gap-2 ${
                     isDarkMode ? 'bg-[#252525] border-[#383838]' : 'bg-[#eeeeee]/40 border-[#eeeeee]'
                   }`}>
                     {(() => {
+                      const MAX_CALLOUT_ZOOM = 20;
                       const vigW = calloutVignette.width || 100;
                       const currentSrcW = calloutVignette.sourceWidth || 40;
                       const currentZoom = Math.round((vigW / currentSrcW) * 10) / 10;
-                      const clampedZoom = Math.min(5, Math.max(1, currentZoom));
+                      const clampedZoom = Math.min(MAX_CALLOUT_ZOOM, Math.max(1, currentZoom));
 
                       return (
                         <>
@@ -4150,14 +4151,14 @@ export const StudioSettingsPanel: React.FC<StudioSettingsPanelProps> = ({
                                 <input
                                   type="number"
                                   min="1"
-                                  max="5"
+                                  max={MAX_CALLOUT_ZOOM}
                                   step="0.1"
                                   value={clampedZoom}
                                   onChange={(e) => {
                                     const val = parseFloat(e.target.value);
                                     if (!isNaN(val) && val >= 0.5) {
-                                      const safeVal = Math.min(5, Math.max(1, val));
-                                      const newSrcW = Math.round((vigW / safeVal) * 10) / 10;
+                                      const safeVal = Math.min(MAX_CALLOUT_ZOOM, Math.max(1, val));
+                                      const newSrcW = Math.max(2, Math.round((vigW / safeVal) * 100) / 100);
                                       onUpdateCallout({ sourceWidth: newSrcW, sourceHeight: newSrcW });
                                     }
                                   }}
@@ -4166,8 +4167,8 @@ export const StudioSettingsPanel: React.FC<StudioSettingsPanelProps> = ({
                                       (e.target as HTMLElement).blur();
                                     }
                                   }}
-                                  className="w-10 text-right text-[11px] font-mono font-bold text-[#0088cc] bg-transparent outline-none"
-                                  title="Entrez la valeur exacte du grossissement (ex: 2.5)"
+                                  className="w-11 text-right text-[11px] font-mono font-bold text-[#0088cc] bg-transparent outline-none"
+                                  title={`Entrez la valeur exacte du grossissement (1.0 à ${MAX_CALLOUT_ZOOM}.0)`}
                                 />
                                 <span className={`text-[10px] font-bold ml-0.5 ${isDarkMode ? 'text-[#aaaaaa]' : 'text-[#666666]'}`}>×</span>
                               </div>
@@ -4175,15 +4176,15 @@ export const StudioSettingsPanel: React.FC<StudioSettingsPanelProps> = ({
                           </div>
 
                           <div>
-                            <div className="flex justify-between items-center text-[9px] text-[#666666] mb-1">
+                            <div className="flex justify-between items-center text-[9px] text-[#666666] mb-1 gap-1 flex-wrap">
                               <span>Zone ciblée sur l'image</span>
-                              <div className="flex items-center gap-1">
-                                {[1.5, 2.5, 3.7, 5.0].map((z) => (
+                              <div className="flex items-center gap-1 flex-wrap">
+                                {[2.0, 3.7, 6.0, 10.0, 15.0, 20.0].map((z) => (
                                   <button
                                     key={z}
                                     type="button"
                                     onClick={() => {
-                                      const newSrcW = Math.round((vigW / z) * 10) / 10;
+                                      const newSrcW = Math.max(2, Math.round((vigW / z) * 100) / 100);
                                       onUpdateCallout({ sourceWidth: newSrcW, sourceHeight: newSrcW });
                                     }}
                                     className={`px-1.5 py-0.5 rounded text-[8.5px] font-mono font-medium transition-all ${
@@ -4197,19 +4198,19 @@ export const StudioSettingsPanel: React.FC<StudioSettingsPanelProps> = ({
                                     {z}×
                                   </button>
                                 ))}
-                                <span className="font-mono text-[#0088cc] font-semibold ml-1">{currentSrcW} px</span>
+                                <span className="font-mono text-[#0088cc] font-semibold ml-1">{Math.round(currentSrcW * 10) / 10} px</span>
                               </div>
                             </div>
                             <div className="relative flex items-center">
                               <input
                                 type="range"
                                 min="1"
-                                max="5"
-                                step="0.05"
+                                max={MAX_CALLOUT_ZOOM}
+                                step="0.1"
                                 value={clampedZoom}
                                 onChange={(e) => {
                                   const newZoom = parseFloat(e.target.value);
-                                  const newSrcW = Math.round((vigW / newZoom) * 10) / 10;
+                                  const newSrcW = Math.max(2, Math.round((vigW / newZoom) * 100) / 100);
                                   onUpdateCallout({ sourceWidth: newSrcW, sourceHeight: newSrcW });
                                 }}
                                 onPointerUp={(e) => (e.target as HTMLElement).blur()}
@@ -4219,9 +4220,9 @@ export const StudioSettingsPanel: React.FC<StudioSettingsPanelProps> = ({
                             </div>
                             <div className="flex justify-between text-[8px] text-[#979797] mt-0.5 font-mono">
                               <span>1.0× (large)</span>
-                              <span>2.5×</span>
                               <span className="text-[#0088cc] font-bold">3.7× (défaut)</span>
-                              <span>5.0× (serré)</span>
+                              <span>10.0×</span>
+                              <span>20.0× (très serré)</span>
                             </div>
                           </div>
 

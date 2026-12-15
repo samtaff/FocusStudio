@@ -1669,8 +1669,8 @@ export default function App() {
 
         next.sourceCenterX = centerX;
         next.sourceCenterY = centerY;
-        next.sourceX = Math.round((centerX - newW / 2) * 10) / 10;
-        next.sourceY = Math.round((centerY - newH / 2) * 10) / 10;
+        next.sourceX = Math.round((centerX - newW / 2) * 100) / 100;
+        next.sourceY = Math.round((centerY - newH / 2) * 100) / 100;
         next.sourceHeight = newH;
       } else if (updated.sourceX !== undefined || updated.sourceY !== undefined) {
         const curW = next.sourceWidth || prev.sourceWidth || 40;
